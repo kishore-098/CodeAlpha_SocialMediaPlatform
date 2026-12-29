@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Profile — PulseFeed</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="topbar-slot"></div>
+
+  <main style="max-width:780px;margin:24px auto 60px;padding:0 20px;">
+    <a href="/index.html" class="btn btn-ghost" style="margin-bottom:12px;">&larr; Back to Feed</a>
+    <div id="profile-root"></div>
+    <div class="profile-tabs" id="profile-tabs" style="display:none;">
+      <button type="button" class="profile-tab active" data-tab="posts">Posts</button>
+      <button type="button" class="profile-tab" data-tab="likes">Liked Posts</button>
+      <button type="button" class="profile-tab" data-tab="followers">Followers</button>
+      <button type="button" class="profile-tab" data-tab="following">Following</button>
+    </div>
+    <div id="tab-content"></div>
+  </main>
+
+  <div id="edit-modal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card">
+      <h2 style="margin-bottom:14px;">Edit Profile</h2>
+      <form id="edit-form">
+        <div class="form-group">
+          <label for="ed-name">Display Name</label>
+          <input id="ed-name" class="input" required minlength="2" />
+        </div>
+        <div class="form-group">
+          <label for="ed-bio">Bio</label>
+          <textarea id="ed-bio" class="textarea" rows="3" maxlength="220"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="ed-location">Location</label>
+          <input id="ed-location" class="input" maxlength="80" />
+        </div>
+        <div class="form-group">
+          <label for="ed-website">Website</label>
+          <input id="ed-website" class="input" maxlength="120" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="btn btn-outline" id="cancel-edit-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+  <script>
+    let handle = new URLSearchParams(window.location.search).get('handle') || '';
+    let activeTab = 'posts';
+    let profileUser = null;
+
+    async function loadProfile() {
+      const root = document.getElementById('profile-root');
+      if (!handle) {
+        const me = Pulse.getUser();
+        if (me) handle = me.username;
+        else { window.location.href = '/login.html'; return; }
+      }
+
+      try {
+        const data = await Pulse.api(`/api/users/${encodeURIComponent(handle)}`);
+        profileUser = data.user;
+        document.title = `${profileUser.displayName} (@${profileUser.username}) — PulseFeed`;
+
+        const me = Pulse.getUser();
+        const isMe = me && me.username === profileUser.username;
+
+        root.innerHTML = `
+          <div class="card" style="padding:0;overflow:hidden;">
+            <div class="profile-banner"></div>
+            <div class="profile-body">
+              <div class="profile-top-row">
+                <div class="avatar avatar-lg" style="background:${Pulse.escapeHtml(profileUser.avatarColor)}">${Pulse.escapeHtml(Pulse.initials(profileUser.displayName))}</div>
+                <div>
+                  ${isMe ? `<button type="button" class="btn btn-outline" id="edit-profile-btn">Edit Profile</button>` : ''}
+                  ${me && !isMe ? `<button type="button" class="btn ${profileUser.isFollowing ? 'btn-following' : 'btn-primary'}" id="profile-follow-btn">${profileUser.isFollowing ? 'Following' : 'Follow'}</button>` : ''}
+                </div>
+              </div>
+              <h1 style="font-size:1.5rem;font-weight:800;">${Pulse.escapeHtml(profileUser.displayName)}</h1>
+              <div style="color:var(--text-soft);font-size:0.9rem;margin-bottom:10px;">@${Pulse.escapeHtml(profileUser.username)}</div>
+              <p style="margin-bottom:10px;">${Pulse.escapeHtml(profileUser.bio || 'No bio added yet.')}</p>
+              <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:0.86rem;color:var(--text-soft);">
+                ${profileUser.location ? `<span>&#128205; ${Pulse.escapeHtml(profileUser.location)}</span>` : ''}
+                ${profileUser.website ? `<a href="${Pulse.escapeHtml(profileUser.website)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary);">${Pulse.escapeHtml(profileUser.website)}</a>` : ''}
+              </div>
+              <div class="profile-stats">
+                <span><strong>${profileUser.postsCount}</strong> Posts</span>
+                <span><strong>${profileUser.followersCount}</strong> Followers</span>
+                <span><strong>${profileUser.followingCount}</strong> Following</span>
+              </div>
+            </div>
+          </div>
+        `;
+
+        document.getElementById('profile-tabs').style.display = 'flex';
+
+        const followBtn = document.getElementById('profile-follow-btn');
+        if (followBtn) {
+          followBtn.addEventListener('click', async () => {
+            await Pulse.api(`/api/users/${encodeURIComponent(profileUser.username)}/follow`, { method: 'POST' });
+            await loadProfile();
+          });
+        }
+
+        const editBtn = document.getElementById('edit-profile-btn');
+        if (editBtn) {
+          editBtn.addEventListener('click', () => {
+            document.getElementById('ed-name').value = profileUser.displayName;
+            document.getElementById('ed-bio').value = profileUser.bio || '';
+            document.getElementById('ed-location').value = profileUser.location || '';
+            document.getElementById('ed-website').value = profileUser.website || '';
+            document.getElementById('edit-modal').style.display = 'grid';
+          });
+        }
+
+        await loadTab();
+      } catch (err) {
+        root.innerHTML = `<div class="card empty-state"><h3>${Pulse.escapeHtml(err.message)}</h3></div>`;
+      }
+    }
+
+    async function loadTab() {
+      const box = document.getElementById('tab-content');
+      if (activeTab === 'posts' || activeTab === 'likes') {
+        const param = activeTab === 'posts'
+          ? `author=${encodeURIComponent(profileUser.username)}`
+          : `likedBy=${encodeURIComponent(profileUser.username)}`;
+        const data = await Pulse.api(`/api/posts?${param}`);
+        const posts = data.posts || [];
+        box.innerHTML = posts.length
+          ? posts.map(Pulse.renderPostCard).join('')
+          : `<div class="card empty-state">No ${activeTab === 'posts' ? 'posts' : 'liked posts'} yet.</div>`;
+        Pulse.wirePostEvents(box, loadProfile);
+      } else {
+        const data = await Pulse.api(`/api/users/${encodeURIComponent(profileUser.username)}/${activeTab}`);
+        const users = data.users || [];
+        box.innerHTML = users.length ? `
+          <div class="card">
+            ${users.map((u) => `
+              <div class="suggest-row">
+                <a href="/profile.html?handle=${encodeURIComponent(u.username)}" class="suggest-user">
+                  <span class="avatar" style="background:${Pulse.escapeHtml(u.avatarColor)}">${Pulse.escapeHtml(Pulse.initials(u.displayName))}</span>
+                  <div>
+                    <div class="suggest-name">${Pulse.escapeHtml(u.displayName)}</div>
+                    <div class="suggest-handle">@${Pulse.escapeHtml(u.username)} &bull; ${Pulse.escapeHtml(u.bio)}</div>
+                  </div>
+                </a>
+                <a href="/profile.html?handle=${encodeURIComponent(u.username)}" class="btn btn-outline btn-sm">View</a>
+              </div>
+            `).join('')}
+          </div>
+        ` : `<div class="card empty-state">No ${activeTab} yet.</div>`;
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      await Pulse.init();
+      await loadProfile();
+
+      document.querySelectorAll('.profile-tab').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.profile-tab').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeTab = btn.dataset.tab;
+          loadTab();
+        });
+      });
+
+      document.getElementById('cancel-edit-btn').addEventListener('click', () => {
+        document.getElementById('edit-modal').style.display = 'none';
+      });
+      document.getElementById('edit-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          const res = await Pulse.api('/api/users/me', {
+            method: 'PATCH',
+            body: {
+              displayName: document.getElementById('ed-name').value,
+              bio: document.getElementById('ed-bio').value,
+              location: document.getElementById('ed-location').value,
+              website: document.getElementById('ed-website').value
+            }
+          });
+          Pulse.setUser(res.user);
+          document.getElementById('edit-modal').style.display = 'none';
+          Pulse.toast('Profile updated!');
+          await loadProfile();
+        } catch (err) {
+          Pulse.toast(err.message, true);
+        }
+      });
+    });
+  </script>
+</body>
+</html>
