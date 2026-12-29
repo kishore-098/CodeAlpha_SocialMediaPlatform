@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseFeed — Mini Social Media Platform</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="topbar-slot"></div>
+
+  <div class="app-grid">
+    <!-- Left Rail -->
+    <aside class="sticky-col left-col">
+      <div class="card mini-profile" id="mini-profile-card"></div>
+      <div class="card side-nav">
+        <button type="button" class="side-link active" id="nav-home">Home Feed</button>
+        <button type="button" class="side-link" id="nav-following">Following</button>
+        <button type="button" class="side-link" id="nav-notifs">Notifications</button>
+        <a class="side-link" id="nav-profile" href="/login.html">My Profile</a>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <main class="center-col">
+      <div class="feed-tabs">
+        <button type="button" class="feed-tab active" data-feed="all">For You</button>
+        <button type="button" class="feed-tab" data-feed="following">Following</button>
+      </div>
+
+      <div id="composer-slot"></div>
+      <div id="filter-banner"></div>
+      <div id="feed-root"></div>
+    </main>
+
+    <!-- Right Rail -->
+    <aside class="sticky-col right-col">
+      <div class="card">
+        <div class="widget-title">Who to Follow</div>
+        <div id="suggestions-root"></div>
+      </div>
+      <div class="card">
+        <div class="widget-title">Trending Topics</div>
+        <div id="trending-root"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Notifications Modal -->
+  <div id="notif-modal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="font-size:1.15rem;">Recent Activity</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="close-notif-btn">Close</button>
+      </div>
+      <div id="notif-list"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+  <script>
+    let activeFeed = 'all';
+    let searchQuery = new URLSearchParams(window.location.search).get('q') || '';
+    let activeTag = '';
+
+    function renderMiniProfile() {
+      const card = document.getElementById('mini-profile-card');
+      const user = Pulse.getUser();
+      const profileLink = document.getElementById('nav-profile');
+
+      if (!user) {
+        profileLink.href = '/login.html';
+        card.innerHTML = `
+          <h3 style="margin-bottom:6px;">Join PulseFeed</h3>
+          <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:14px;">Share posts, follow creators, like &amp; comment in real time.</p>
+          <a href="/login.html" class="btn btn-primary" style="width:100%;">Sign in / Register</a>
+        `;
+        return;
+      }
+
+      profileLink.href = `/profile.html?handle=${encodeURIComponent(user.username)}`;
+      card.innerHTML = `
+        <a href="/profile.html?handle=${encodeURIComponent(user.username)}">
+          <div class="avatar" style="width:58px;height:58px;font-size:1.25rem;background:${Pulse.escapeHtml(user.avatarColor)}">${Pulse.escapeHtml(Pulse.initials(user.displayName))}</div>
+          <div style="font-weight:800;font-size:1.02rem;">${Pulse.escapeHtml(user.displayName)}</div>
+          <div style="font-size:0.82rem;color:var(--text-soft);">@${Pulse.escapeHtml(user.username)}</div>
+        </a>
+        <p style="font-size:0.82rem;color:var(--text-muted);margin-top:8px;">${Pulse.escapeHtml(user.bio)}</p>
+        <div class="mini-stats">
+          <div><strong>${user.postsCount}</strong>Posts</div>
+          <div><strong>${user.followersCount}</strong>Followers</div>
+          <div><strong>${user.followingCount}</strong>Following</div>
+        </div>
+      `;
+    }
+
+    function renderComposer() {
+      const slot = document.getElementById('composer-slot');
+      const user = Pulse.getUser();
+      if (!user) { slot.innerHTML = ''; return; }
+      slot.innerHTML = `
+        <form class="card composer" id="post-form">
+          <div class="composer-row">
+            <div class="avatar" style="background:${Pulse.escapeHtml(user.avatarColor)}">${Pulse.escapeHtml(Pulse.initials(user.displayName))}</div>
+            <div style="flex:1;">
+              <textarea id="post-text" maxlength="500" placeholder="What are you building or learning today? Add #hashtags..."></textarea>
+              <div class="composer-footer">
+                <div class="composer-options">
+                  <select id="post-tag" class="select-sm">
+                    <option value="">Topic (Optional)</option>
+                    <option value="Engineering">Engineering</option>
+                    <option value="Design">Design</option>
+                    <option value="Backend">Backend</option>
+                    <option value="Discussion">Discussion</option>
+                    <option value="Showcase">Showcase</option>
+                  </select>
+                  <select id="post-theme" class="select-sm">
+                    <option value="">Plain Text</option>
+                    <option value="indigo">Indigo Card</option>
+                    <option value="sky">Sky Card</option>
+                    <option value="emerald">Emerald Card</option>
+                    <option value="rose">Rose Card</option>
+                    <option value="amber">Amber Card</option>
+                  </select>
+                  <span class="char-count" id="char-count">0/500</span>
+                </div>
+                <button type="submit" class="btn btn-primary" id="publish-btn">Post</button>
+              </div>
+            </div>
+          </div>
+        </form>
+      `;
+
+      const textarea = document.getElementById('post-text');
+      const counter = document.getElementById('char-count');
+      textarea.addEventListener('input', () => {
+        counter.textContent = `${textarea.value.length}/500`;
+      });
+
+      document.getElementById('post-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const content = textarea.value.trim();
+        if (!content) return;
+        const btn = document.getElementById('publish-btn');
+        btn.disabled = true;
+        try {
+          await Pulse.api('/api/posts', {
+            method: 'POST',
+            body: {
+              content,
+              tag: document.getElementById('post-tag').value,
+              bannerTheme: document.getElementById('post-theme').value
+            }
+          });
+          textarea.value = '';
+          counter.textContent = '0/500';
+          document.getElementById('post-theme').value = '';
+          Pulse.toast('Post published!');
+          await refreshAll();
+        } catch (err) {
+          Pulse.toast(err.message, true);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    async function loadFeed() {
+      const root = document.getElementById('feed-root');
+      const banner = document.getElementById('filter-banner');
+
+      if (searchQuery || activeTag) {
+        banner.innerHTML = `
+          <div class="card" style="margin-bottom:14px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:0.9rem;">Filtering by <strong>${Pulse.escapeHtml(searchQuery || activeTag)}</strong></span>
+            <button type="button" class="btn btn-outline btn-sm" id="clear-filter-btn">Clear</button>
+          </div>
+        `;
+        document.getElementById('clear-filter-btn').addEventListener('click', () => {
+          searchQuery = '';
+          activeTag = '';
+          const gs = document.getElementById('global-search');
+          if (gs) gs.value = '';
+          loadFeed();
+        });
+      } else {
+        banner.innerHTML = '';
+      }
+
+      const params = new URLSearchParams({ feed: activeFeed });
+      if (searchQuery) params.set('q', searchQuery);
+      if (activeTag) params.set('tag', activeTag);
+
+      const data = await Pulse.api(`/api/posts?${params.toString()}`);
+      const posts = data.posts || [];
+
+      if (!posts.length) {
+        root.innerHTML = `
+          <div class="card empty-state">
+            <h3>${activeFeed === 'following' && !Pulse.getUser() ? 'Sign in to see your Following feed' : 'No posts found'}</h3>
+            <p>${activeFeed === 'following' ? 'Follow creators from the sidebar to see their updates here.' : 'Be the first to share something with the community!'}</p>
+          </div>
+        `;
+        return;
+      }
+
+      root.innerHTML = posts.map(Pulse.renderPostCard).join('');
+      Pulse.wirePostEvents(root, refreshAll);
+    }
+
+    async function loadSuggestions() {
+      const root = document.getElementById('suggestions-root');
+      const data = await Pulse.api('/api/users/suggestions');
+      const users = data.users || [];
+      const me = Pulse.getUser();
+      root.innerHTML = users.map((u) => `
+        <div class="suggest-row">
+          <a href="/profile.html?handle=${encodeURIComponent(u.username)}" class="suggest-user">
+            <span class="avatar avatar-sm" style="background:${Pulse.escapeHtml(u.avatarColor)}">${Pulse.escapeHtml(Pulse.initials(u.displayName))}</span>
+            <div>
+              <div class="suggest-name">${Pulse.escapeHtml(u.displayName)}</div>
+              <div class="suggest-handle">@${Pulse.escapeHtml(u.username)}</div>
+            </div>
+          </a>
+          ${me ? `
+            <button type="button" class="btn btn-sm ${u.isFollowing ? 'btn-following' : 'btn-outline'}" data-suggest-follow="${Pulse.escapeHtml(u.username)}">
+              ${u.isFollowing ? 'Following' : 'Follow'}
+            </button>
+          ` : ''}
+        </div>
+      `).join('');
+
+      root.querySelectorAll('[data-suggest-follow]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            const res = await Pulse.api(`/api/users/${encodeURIComponent(btn.dataset.suggestFollow)}/follow`, { method: 'POST' });
+            Pulse.toast(res.following ? `Following @${btn.dataset.suggestFollow}` : `Unfollowed @${btn.dataset.suggestFollow}`);
+            await refreshAll();
+          } catch (err) {
+            Pulse.toast(err.message, true);
+          }
+        });
+      });
+    }
+
+    async function loadTrending() {
+      const root = document.getElementById('trending-root');
+      const data = await Pulse.api('/api/trending');
+      const tags = data.tags || [];
+      root.innerHTML = tags.length ? tags.map((t) => `
+        <div class="trend-chip" data-trend="${Pulse.escapeHtml(t.tag)}">
+          <strong style="color:var(--primary);">${Pulse.escapeHtml(t.tag)}</strong>
+          <span style="color:var(--text-soft);">${t.count} post${t.count === 1 ? '' : 's'}</span>
+        </div>
+      `).join('') : '<div style="font-size:0.84rem;color:var(--text-soft);">Use #hashtags in your posts!</div>';
+
+      root.querySelectorAll('[data-trend]').forEach((el) => {
+        el.addEventListener('click', () => {
+          searchQuery = el.dataset.trend;
+          const gs = document.getElementById('global-search');
+          if (gs) gs.value = searchQuery;
+          loadFeed();
+        });
+      });
+    }
+
+    async function refreshAll() {
+      if (Pulse.getUser()) {
+        const me = await Pulse.api('/api/auth/me');
+        Pulse.setUser(me.user);
+      }
+      renderMiniProfile();
+      await Promise.all([loadFeed(), loadSuggestions(), loadTrending()]);
+    }
+
+    function setFeed(feed) {
+      activeFeed = feed;
+      document.querySelectorAll('.feed-tab').forEach((t) => t.classList.toggle('active', t.dataset.feed === feed));
+      document.getElementById('nav-home').classList.toggle('active', feed === 'all');
+      document.getElementById('nav-following').classList.toggle('active', feed === 'following');
+      loadFeed();
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      await Pulse.init((q) => {
+        searchQuery = q.trim();
+        loadFeed();
+      });
+      if (searchQuery) {
+        const gs = document.getElementById('global-search');
+        if (gs) gs.value = searchQuery;
+      }
+
+      renderMiniProfile();
+      renderComposer();
+      await Promise.all([loadFeed(), loadSuggestions(), loadTrending()]);
+
+      document.querySelectorAll('.feed-tab').forEach((tab) => {
+        tab.addEventListener('click', () => setFeed(tab.dataset.feed));
+      });
+      document.getElementById('nav-home').addEventListener('click', () => setFeed('all'));
+      document.getElementById('nav-following').addEventListener('click', () => setFeed('following'));
+
+      const notifModal = document.getElementById('notif-modal');
+      document.getElementById('close-notif-btn').addEventListener('click', () => notifModal.style.display = 'none');
+      document.getElementById('nav-notifs').addEventListener('click', async () => {
+        if (!Pulse.getUser()) { window.location.href = '/login.html'; return; }
+        notifModal.style.display = 'grid';
+        const list = document.getElementById('notif-list');
+        list.innerHTML = '<div style="font-size:0.86rem;color:var(--text-soft);">Loading...</div>';
+        const data = await Pulse.api('/api/notifications');
+        const items = data.notifications || [];
+        list.innerHTML = items.length ? items.map((n) => {
+          const text = n.type === 'like'
+            ? `liked your post: "${Pulse.escapeHtml(n.preview)}..."`
+            : n.type === 'comment'
+              ? `commented: "${Pulse.escapeHtml(n.preview)}"`
+              : 'started following you';
+          return `
+            <div class="notif-item">
+              <span class="avatar avatar-sm" style="background:${Pulse.escapeHtml(n.avatar_color)}">${Pulse.escapeHtml(Pulse.initials(n.display_name))}</span>
+              <div><strong>${Pulse.escapeHtml(n.display_name)}</strong> ${text} <div style="font-size:0.78rem;color:var(--text-soft);">${Pulse.timeAgo(n.created_at)}</div></div>
+            </div>
+          `;
+        }).join('') : '<div class="empty-state" style="padding:24px;">No notifications yet.</div>';
+      });
+    });
+  </script>
+</body>
+</html>
